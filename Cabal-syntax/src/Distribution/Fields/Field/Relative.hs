@@ -86,11 +86,11 @@ mkFieldM name cmts fls = do
 
 -- TODO(leana8959): field comment generation would require knowing the surrounding indentation context
 
-mkComments :: [BS.ByteString] -> Relative [Comment Position]
-mkComments = traverse mkComment
+-- mkComments :: [BS.ByteString] -> Relative [Comment Position]
+-- mkComments = traverse mkComment
 
-mkComment :: BS.ByteString -> Relative (Comment Position)
-mkComment bs = gets (Comment ("-- " <> bs)) <* modify (incRow 1)
+-- mkComment :: BS.ByteString -> Relative (Comment Position)
+-- mkComment bs = gets (Comment ("-- " <> bs)) <* modify (incRow 1)
 
 mkRelColPosName :: Name () -> ColM (Name RelRowPos)
 mkRelColPosName name = gets (\c -> RelRowPos 0 c <$ name) <* offsetColByBS (getName name)
