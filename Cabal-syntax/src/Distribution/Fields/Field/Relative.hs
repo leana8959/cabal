@@ -39,6 +39,13 @@ type PosM = State Position
 --
 -- Future work:
 -- - Enhance this with a configuration option that specifies what identation size are we considering.
+--
+-- - Questions:
+--   - Is it relevant to have a counter that counts the distance to the previous element?
+--
+-- - Abstractions:
+--   - We noticed that there are "always-a-line" elements (comments, fieldlines) and "within-a-line" elements (field name, section name, section args)
+--     Maybe it can be useful to create an abstraction and regroup these two concepts.
 data GenRelFieldState = GenRFS
   { genRFSCurColumn :: !Int
   , genRFSCurIndent :: !Int
@@ -75,9 +82,9 @@ relRowSecArg (SecArgName ann bs) = SecArgName <$> relRowCommentsPos ann <*> pure
 relRowSecArg (SecArgStr ann bs) = SecArgStr <$> relRowCommentsPos ann <*> pure bs
 relRowSecArg (SecArgOther ann bs) = SecArgOther <$> relRowCommentsPos ann <*> pure bs
 
--- Relative Field Generation
+-- Relative Field Generation.
 
--- basics
+-- Primitives.
 
 relRowCommentsPos :: WithComments Position -> PosM (WithComments RelRowPos)
 relRowCommentsPos (WithComments pre post p) = WithComments <$> relRowComments pre <*> relRowComments post <*> mkRelRowPos p
@@ -107,6 +114,8 @@ dedent = modify $ \s -> s { genRFSCurIndent = max 0 (genRFSCurIndent s - 2) }
 
 indented :: ColM a -> ColM a
 indented x = indent *> x <* dedent
+
+-- Higher level abstractions.
 
 mkRelColField
   :: Name ()
@@ -140,16 +149,28 @@ mkComment bs = do
 mkRelColPosName :: Name () -> [BS.ByteString] -> ColM (Name (WithComments RelRowPos))
 mkRelColPosName name cmts = do
   cmts' <- mkComments cmts
-  name' <- (\s -> (WithComments cmts' [] (RelRowPos (genRFSCurColumn s) 1)) <$ name) <$> get
+  name' <- (<$ name) . WithComments cmts' [] . (\s -> RelRowPos (genRFSCurColumn s) 1) <$> get
   offsetColByBS (getName name')
   pure name'
 
--- TODO(leana8959): Implement mkSection primitives
-
-mkSection
+mkRelColSection
   :: Name ()
   -> [SectionArg ()]
   -> [BS.ByteString] -- ^ Comments to the 'Name'
-  -> [RelEpField]
-  -> (RelEpField)
-mkSection sname sargs cmts fs =  undefined
+  -> [ColM RelEpField]
+  -> ColM RelEpField
+mkRelColSection name args cmts fs = do
+  name' <- mkRelColPosName name cmts
+  args' <- mkRelColSecArgs args
+  -- There are no colons in sections.
+  fs' <- indented (sequence fs)
+  pure (SectionConcrete name' args' fs')
+
+mkRelColSecArgs :: [SectionArg ()] -> ColM [RelEpSecArg]
+mkRelColSecArgs = traverse mkRelColSecArg
+
+mkRelColSecArg :: SectionArg () -> ColM RelEpSecArg
+mkRelColSecArg arg = do
+  arg' <- (<$ arg) . WithComments [] [] . (\s -> RelRowPos (genRFSCurColumn s) 1) <$> get
+  offsetColByBS (sectionArgBS arg')
+  pure arg'
