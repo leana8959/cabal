@@ -74,24 +74,26 @@ mkRelRowPos (Position r c) = gets (\(Position r0 _) -> RelRowPos (r - r0) c)
 
 -- TODO(leana8959): Implement mkField primitives that makes relative fields
 
-mkFieldM
+mkRelColField
   :: Name ()
   -> [BS.ByteString] -- ^ Comments to the 'Name'
   -> [BS.ByteString] -- ^ FieldLines
   -> ColM RelEpField
-mkFieldM name cmts fls = do
+mkRelColField name cmts bs = do
   name' <- mkRelColPosName name
-
+  fls <- mkRelColFieldLines bs
   undefined
 
--- TODO(leana8959): field comment generation would require knowing the surrounding indentation context
+mkRelColFieldLines :: [BS.ByteString] -> ColM [EpFieldLine]
+mkRelColFieldLines bs = undefined
 
--- mkComments :: [BS.ByteString] -> Relative [Comment Position]
--- mkComments = traverse mkComment
+mkComments :: [BS.ByteString] -> ColM [Comment RelRowPos]
+mkComments = traverse mkComment
 
--- mkComment :: BS.ByteString -> Relative (Comment Position)
--- mkComment bs = gets (Comment ("-- " <> bs)) <* modify (incRow 1)
+mkComment :: BS.ByteString -> ColM (Comment RelRowPos)
+mkComment bs = Comment ("-- " <> bs) . (\col -> RelRowPos col 1) <$> get
 
+-- TODO(leana8959): make this take the comments and output WithComments pos
 mkRelColPosName :: Name () -> ColM (Name RelRowPos)
 mkRelColPosName name = gets (\c -> RelRowPos 0 c <$ name) <* offsetColByBS (getName name)
 
