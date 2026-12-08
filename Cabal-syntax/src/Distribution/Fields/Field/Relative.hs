@@ -28,13 +28,30 @@ type EpSecArg = SectionArg (WithComments Position)
 type RelEpSecArg = SectionArg (WithComments RelRowPos)
 
 type PosM = State Position
-type ColM = State Int -- just the column
+
+-- TODO(leana8959):
+-- To generate a relative field.
+-- It can be useful to have a current column and current indent where:
+-- - current indent represents the indentation of the field
+-- - current column is incremented and reset (reset to current indent) at linebreak.
+--
+-- We consider two other operations, indent and dedent which modifies the current indentation and current column.
+--
+-- Future work:
+-- - Enhance this with a configuration option that specifies what identation size are we considering.
+data GenRelFieldState = GenRFS
+  { genRFSCurColumn :: !Int
+  , genRFSCurIndent :: !Int
+  }
+type ColM = State GenRelFieldState
 
 -- | Position where the line is relative
 data RelRowPos = RelRowPos
   {-# UNPACK #-} !Int -- row offset
   {-# UNPACK #-} !Int -- column position
   deriving (Eq, Ord, Show, Read)
+
+-- Conversion to Relative Fields.
 
 relRowFields :: [EpField] -> PosM [RelEpField]
 relRowFields = traverse relRowField
@@ -51,13 +68,14 @@ relRowFieldLines = traverse relRowFieldLine
 relRowFieldLine :: EpFieldLine -> PosM RelEpFieldLine
 relRowFieldLine (FieldLine cmtPos bs) = FieldLine <$> relRowCommentsPos cmtPos <*> pure bs
 
-
 relRowSecArgs :: [EpSecArg] -> PosM [RelEpSecArg]
 relRowSecArgs = traverse relRowSecArg
 relRowSecArg :: EpSecArg -> PosM RelEpSecArg
 relRowSecArg (SecArgName ann bs) = SecArgName <$> relRowCommentsPos ann <*> pure bs
 relRowSecArg (SecArgStr ann bs) = SecArgStr <$> relRowCommentsPos ann <*> pure bs
 relRowSecArg (SecArgOther ann bs) = SecArgOther <$> relRowCommentsPos ann <*> pure bs
+
+-- Relative Field Generation
 
 -- basics
 
@@ -72,7 +90,23 @@ relRowComment (Comment bs pos) = Comment bs <$> mkRelRowPos pos
 mkRelRowPos :: Position -> PosM RelRowPos
 mkRelRowPos (Position r c) = gets (\(Position r0 _) -> RelRowPos (r - r0) c)
 
--- TODO(leana8959): Implement mkField primitives that makes relative fields
+offsetColByBS :: BS.ByteString -> ColM BS.ByteString
+offsetColByBS bs = do
+  modify $ \s -> s { genRFSCurColumn = genRFSCurColumn s + (BS8.length bs) }
+  pure bs
+
+carriageReturn :: ColM ()
+carriageReturn = modify $ \s -> s { genRFSCurColumn = genRFSCurIndent s }
+
+-- TODO(leana8959): control on the indentation size
+indent :: ColM ()
+indent = modify $ \s -> s { genRFSCurIndent = genRFSCurIndent s + 2 }
+
+dedent :: ColM ()
+dedent = modify $ \s -> s { genRFSCurIndent = max 0 (genRFSCurIndent s - 2) }
+
+indented :: ColM a -> ColM a
+indented x = indent *> x <* dedent
 
 mkRelColField
   :: Name ()
@@ -80,28 +114,37 @@ mkRelColField
   -> [BS.ByteString] -- ^ FieldLines
   -> ColM RelEpField
 mkRelColField name cmts bs = do
-  name' <- mkRelColPosName name
-  fls <- mkRelColFieldLines bs
-  undefined
+  name' <- mkRelColPosName name cmts
+  colonPos <- (\s -> RelRowPos (genRFSCurColumn s) 0) <$> get
+  fls <- indented (mkRelColFieldLines bs)
+  pure (FieldConcrete colonPos name' fls)
 
-mkRelColFieldLines :: [BS.ByteString] -> ColM [EpFieldLine]
-mkRelColFieldLines bs = undefined
+mkRelColFieldLines :: [BS.ByteString] -> ColM [RelEpFieldLine]
+mkRelColFieldLines = traverse mkRelColFieldLine
+
+mkRelColFieldLine :: BS.ByteString -> ColM RelEpFieldLine
+mkRelColFieldLine bs = do
+  fl <- flip FieldLine bs . WithComments [] [] . (\s -> RelRowPos (genRFSCurColumn s) 1) <$> get
+  carriageReturn
+  pure fl
 
 mkComments :: [BS.ByteString] -> ColM [Comment RelRowPos]
 mkComments = traverse mkComment
 
 mkComment :: BS.ByteString -> ColM (Comment RelRowPos)
-mkComment bs = Comment ("-- " <> bs) . (\col -> RelRowPos col 1) <$> get
+mkComment bs = do
+  cmt <- Comment ("-- " <> bs) . (\s -> RelRowPos (genRFSCurColumn s) 1) <$> get
+  carriageReturn
+  pure cmt
 
--- TODO(leana8959): make this take the comments and output WithComments pos
-mkRelColPosName :: Name () -> ColM (Name RelRowPos)
-mkRelColPosName name = gets (\c -> RelRowPos 0 c <$ name) <* offsetColByBS (getName name)
+mkRelColPosName :: Name () -> [BS.ByteString] -> ColM (Name (WithComments RelRowPos))
+mkRelColPosName name cmts = do
+  cmts' <- mkComments cmts
+  name' <- (\s -> (WithComments cmts' [] (RelRowPos (genRFSCurColumn s) 1)) <$ name) <$> get
+  offsetColByBS (getName name')
+  pure name'
 
-offsetColByBS :: BS.ByteString -> ColM BS.ByteString
-offsetColByBS bs = bs <$ modify (+ (BS8.length bs))
-
-resetCol :: ColM ()
-resetCol = put 1 -- one indexed
+-- TODO(leana8959): Implement mkSection primitives
 
 mkSection
   :: Name ()

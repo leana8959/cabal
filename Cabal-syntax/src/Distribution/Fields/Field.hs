@@ -99,6 +99,7 @@ pattern Section name sectionArgs sectionFields = SectionX name sectionArgs secti
 
 {-# COMPLETE Field, Section #-}
 
+-- TODO(leana8959): reconsider the argument order
 pattern FieldConcrete :: pos -> Name ann -> [FieldLine ann] -> FieldConcrete pos ann
 pattern FieldConcrete pos name fieldLines = FieldX pos name fieldLines
 
